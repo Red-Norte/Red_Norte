@@ -1,0 +1,151 @@
+version: '3.9'
+
+# ============================================================
+#  RedNorteCL — Composición de servicios para desarrollo local
+#  Base de datos: Oracle Autonomous DB (OCI) — externa, no en Docker
+#  Servicios: API Gateway, BFF, 4 microservicios, Frontend
+# ============================================================
+
+networks:
+  rednorte-net:
+    driver: bridge
+
+services:
+
+  # ============================================================
+  # API GATEWAY (Spring Cloud Gateway) — Puerto 8080
+  # Punto de entrada único. Valida JWT y redirige por ruta.
+  # ============================================================
+  api-gateway:
+    build:
+      context: ./backend/api-gateway
+      dockerfile: Dockerfile
+    container_name: rednorte-api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-rednorte-secret-dev-key}
+      MS_LISTA_ESPERA_URL: http://ms-lista-espera:8082
+      MS_REASIGNACION_URL: http://ms-reasignacion:8083
+      MS_PORTAL_PACIENTE_URL: http://ms-portal-paciente:8084
+      MS_HOSPITALES_URL: http://ms-hospitales:8085
+    networks:
+      - rednorte-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # ============================================================
+  # MICROSERVICIO — Lista de Espera (Puerto 8082)
+  # ============================================================
+  ms-lista-espera:
+    build:
+      context: ./backend/ms-lista-espera
+      dockerfile: Dockerfile
+    container_name: rednorte-lista-espera
+    ports:
+      - "8082:8082"
+    environment:
+      DB_TNS_NAME: ${DB_TNS_NAME:-rednorte_high}
+      DB_WALLET_PATH: /app/wallet
+      DB_USERNAME: ${DB_USERNAME:-ADMIN}
+      DB_PASSWORD: ${DB_PASSWORD:-changeme}
+      JWT_SECRET: ${JWT_SECRET:-rednorte-secret-dev-key}
+    volumes:
+      - ${DB_WALLET_LOCAL_PATH:-./wallet}:/app/wallet:ro
+    networks:
+      - rednorte-net
+    restart: unless-stopped
+
+  # ============================================================
+  # MICROSERVICIO — Reasignación (Puerto 8083)
+  # Incluye Circuit Breaker (5 fallos / 30 seg)
+  # ============================================================
+  ms-reasignacion:
+    build:
+      context: ./backend/ms-reasignacion
+      dockerfile: Dockerfile
+    container_name: rednorte-reasignacion
+    ports:
+      - "8083:8083"
+    environment:
+      DB_TNS_NAME: ${DB_TNS_NAME:-rednorte_high}
+      DB_WALLET_PATH: /app/wallet
+      DB_USERNAME: ${DB_USERNAME:-ADMIN}
+      DB_PASSWORD: ${DB_PASSWORD:-changeme}
+      JWT_SECRET: ${JWT_SECRET:-rednorte-secret-dev-key}
+      MS_LISTA_ESPERA_URL: http://ms-lista-espera:8082
+    volumes:
+      - ${DB_WALLET_LOCAL_PATH:-./wallet}:/app/wallet:ro
+    networks:
+      - rednorte-net
+    depends_on:
+      - ms-lista-espera
+    restart: unless-stopped
+
+  # ============================================================
+  # MICROSERVICIO — Portal del Paciente (Puerto 8084)
+  # ============================================================
+  ms-portal-paciente:
+    build:
+      context: ./backend/ms-portal-paciente
+      dockerfile: Dockerfile
+    container_name: rednorte-portal-paciente
+    ports:
+      - "8084:8084"
+    environment:
+      DB_TNS_NAME: ${DB_TNS_NAME:-rednorte_high}
+      DB_WALLET_PATH: /app/wallet
+      DB_USERNAME: ${DB_USERNAME:-ADMIN}
+      DB_PASSWORD: ${DB_PASSWORD:-changeme}
+      JWT_SECRET: ${JWT_SECRET:-rednorte-secret-dev-key}
+    volumes:
+      - ${DB_WALLET_LOCAL_PATH:-./wallet}:/app/wallet:ro
+    networks:
+      - rednorte-net
+    restart: unless-stopped
+
+  # ============================================================
+  # MICROSERVICIO — Hospitales (Puerto 8085)
+  # ============================================================
+  ms-hospitales:
+    build:
+      context: ./backend/ms-hospitales
+      dockerfile: Dockerfile
+    container_name: rednorte-hospitales
+    ports:
+      - "8085:8085"
+    environment:
+      DB_TNS_NAME: ${DB_TNS_NAME:-rednorte_high}
+      DB_WALLET_PATH: /app/wallet
+      DB_USERNAME: ${DB_USERNAME:-ADMIN}
+      DB_PASSWORD: ${DB_PASSWORD:-changeme}
+      JWT_SECRET: ${JWT_SECRET:-rednorte-secret-dev-key}
+    volumes:
+      - ${DB_WALLET_LOCAL_PATH:-./wallet}:/app/wallet:ro
+    networks:
+      - rednorte-net
+    restart: unless-stopped
+
+  # ============================================================
+  # FRONTEND Next.js (Puerto 3000)
+  # ============================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: rednorte-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_GATEWAY_URL: http://api-gateway:8080
+      JWT_SECRET: ${JWT_SECRET:-rednorte-secret-dev-key}
+      NODE_ENV: production
+    networks:
+      - rednorte-net
+    depends_on:
+      - api-gateway
+    restart: unless-stopped

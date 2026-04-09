@@ -1,0 +1,10 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+export async function POST(req: NextRequest) {
+  const response = NextResponse.json({ ok: true });
+  response.cookies.set('rednorte_token', '', {
+    httpOnly: true, secure: true, sameSite: 'lax',
+    maxAge: 0, path: '/',
+  });
+  return response;
+}
